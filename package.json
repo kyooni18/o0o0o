@@ -1,0 +1,102 @@
+{
+  "name": "o0o0o",
+  "version": "0.2.1",
+  "type": "module",
+  "description": "Renderer-agnostic adaptive motion runtime with JS/WASM/Worker execution, gestures, timelines, transitions, scroll linking, constraints, and GPU/canvas adapters.",
+  "exports": {
+    ".": {
+      "types": "./index.d.ts",
+      "default": "./src/index.js"
+    },
+    "./dom": {
+      "types": "./src/dom/index.d.ts",
+      "default": "./src/dom/index.js"
+    },
+    "./interpolate": {
+      "types": "./src/interpolate/index.d.ts",
+      "default": "./src/interpolate/index.js"
+    },
+    "./layout": {
+      "types": "./src/layout/index.d.ts",
+      "default": "./src/layout/index.js"
+    },
+    "./worker": {
+      "types": "./src/worker/index.d.ts",
+      "default": "./src/worker/index.js"
+    },
+    "./wasm": {
+      "types": "./src/wasm/index.d.ts",
+      "default": "./src/wasm/index.js"
+    },
+    "./path": {
+      "types": "./src/path/index.d.ts",
+      "default": "./src/path/index.js"
+    },
+    "./material": {
+      "types": "./src/material/index.d.ts",
+      "default": "./src/material/index.js"
+    },
+    "./gesture": {
+      "types": "./src/gesture/index.d.ts",
+      "default": "./src/gesture/index.js"
+    },
+    "./timeline": {
+      "types": "./src/timeline/index.d.ts",
+      "default": "./src/timeline/index.js"
+    },
+    "./transition": {
+      "types": "./src/transition/index.d.ts",
+      "default": "./src/transition/index.js"
+    },
+    "./scroll": {
+      "types": "./src/scroll/index.d.ts",
+      "default": "./src/scroll/index.js"
+    },
+    "./constraints": {
+      "types": "./src/constraints/index.d.ts",
+      "default": "./src/constraints/index.js"
+    },
+    "./canvas": {
+      "types": "./src/canvas/index.d.ts",
+      "default": "./src/canvas/index.js"
+    },
+    "./webgl": {
+      "types": "./src/webgl/index.d.ts",
+      "default": "./src/webgl/index.js"
+    },
+    "./webgpu": {
+      "types": "./src/webgpu/index.d.ts",
+      "default": "./src/webgpu/index.js"
+    }
+  },
+  "types": "./index.d.ts",
+  "scripts": {
+    "build:wasm": "bash wasm/build.sh",
+    "test": "node --test test/*.test.mjs",
+    "bench": "node bench/springs.mjs",
+    "bench:worker": "node bench/worker-springs.mjs",
+    "typecheck": "tsc -p tsconfig.types.json",
+    "bench:path": "node bench/path.mjs",
+    "bench:gestures": "node bench/gestures.mjs",
+    "bench:timeline": "node bench/timeline.mjs",
+    "bench:transitions": "node bench/transitions.mjs",
+    "bench:constraints": "node bench/constraints.mjs",
+    "bench:scroll": "node bench/scroll.mjs",
+    "bench:renderers": "node bench/renderers.mjs"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "sideEffects": false,
+  "files": [
+    "src",
+    "wasm/*.wasm",
+    "wasm/*.c",
+    "wasm/build.sh",
+    "index.d.ts",
+    "README.md",
+    "ARCHITECTURE.md",
+    "PERFORMANCE.md",
+    "CHANGELOG.md"
+  ]
+}
