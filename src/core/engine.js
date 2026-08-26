@@ -1,8 +1,8 @@
-import { evaluateBezier } from './bezier.js';
+import { evaluateCompiledEasing } from './easing.js';
 import { AnimationControls, deferredControls } from './controls.js';
 import { FrameBudgetGovernor } from './frame-budget.js';
 import { JsSpringBatch } from './js-spring-batch.js';
-import { resolveMotionSpec } from './specs.js';
+import { resolveMotionPlan } from './planner.js';
 import { inertia as inertiaSpec, projectDecayTarget, nearestBound, clampToBounds, stepDecay, stepDampedSpring } from './kinetics.js';
 
 const DEFAULT_EPSILON = 0.001;
@@ -238,7 +238,7 @@ export class MotionEngine {
     if (!Number.isFinite(to)) throw new TypeError('animate() target must be a finite number.');
     this.#interruptDriversForValue(value);
     const from = value.get();
-    const spec = resolveMotionSpec(requestedSpec, from, to);
+    const plan = resolveMotionPlan(requestedSpec, from, to);
 
     if (this.prefersReducedMotion()) {
       this.stop(value, 'interrupted');
@@ -248,9 +248,9 @@ export class MotionEngine {
       return new AnimationControls(() => {}, () => {}, d.finished);
     }
 
-    if (spec.kind === 'spring') return this.#animateSpring(value, to, spec);
-    if (spec.kind === 'timing') return this.#animateTiming(value, to, spec);
-    throw new TypeError(`Unknown motion spec kind: ${spec.kind}`);
+    if (plan.route === 'spring') return this.#animateSpring(value, to, plan);
+    if (plan.route === 'timing') return this.#animateTiming(value, to, plan);
+    throw new TypeError(`Unknown motion plan route: ${plan.route}`);
   }
 
   animateVelocity(value, requestedSpec) {
@@ -340,15 +340,28 @@ export class MotionEngine {
     }
   }
 
-  #animateSpring(value, to, spec) {
+  #animateSpring(value, to, plan) {
     const existing = this.byValue.get(value);
     if (existing?.type === 'spring') {
       existing.controlState.settle({ status: 'interrupted', value: value.get() });
       existing.controlState = deferredControls();
       existing.target = to;
-      existing.omega = spec.omega;
-      existing.dampingRatio = spec.dampingRatio;
-      if (Number.isFinite(spec.initialVelocity)) existing.pendingVelocityOverride = spec.initialVelocity;
+      const blendDurationMs = Math.max(0, plan.blendDurationMs || 0);
+      if (blendDurationMs > 0
+        && (existing.omega !== plan.omega || existing.dampingRatio !== plan.dampingRatio)) {
+        existing.blendFromOmega = existing.omega;
+        existing.blendFromDampingRatio = existing.dampingRatio;
+        existing.blendToOmega = plan.omega;
+        existing.blendToDampingRatio = plan.dampingRatio;
+        existing.blendElapsedMs = 0;
+        existing.blendDurationMs = blendDurationMs;
+      } else {
+        existing.omega = plan.omega;
+        existing.dampingRatio = plan.dampingRatio;
+        existing.blendDurationMs = 0;
+        existing.blendElapsedMs = 0;
+      }
+      if (Number.isFinite(plan.initialVelocity)) existing.pendingVelocityOverride = plan.initialVelocity;
 
       if (this.#slotIsWorkerLocked(existing.index)) this.pendingSpringSync.add(existing);
       else this.#syncSpringParameters(existing);
@@ -362,7 +375,7 @@ export class MotionEngine {
 
     const index = this.springs.length;
     this.batch.ensureCapacity(index + 1);
-    const initialVelocity = Number.isFinite(spec.initialVelocity) ? spec.initialVelocity : value.getVelocity();
+    const initialVelocity = Number.isFinite(plan.initialVelocity) ? plan.initialVelocity : value.getVelocity();
     const animation = {
       type: 'spring',
       value,
@@ -370,8 +383,14 @@ export class MotionEngine {
       active: true,
       pendingRemoval: null,
       target: to,
-      omega: spec.omega,
-      dampingRatio: spec.dampingRatio,
+      omega: plan.omega,
+      dampingRatio: plan.dampingRatio,
+      blendFromOmega: plan.omega,
+      blendFromDampingRatio: plan.dampingRatio,
+      blendToOmega: plan.omega,
+      blendToDampingRatio: plan.dampingRatio,
+      blendElapsedMs: 0,
+      blendDurationMs: 0,
       pendingVelocityOverride: undefined,
       controlState: deferredControls(),
       epsilon: DEFAULT_EPSILON,
@@ -383,8 +402,8 @@ export class MotionEngine {
     this.batch.positions[index] = value.get();
     this.batch.velocities[index] = initialVelocity;
     this.batch.targets[index] = to;
-    this.batch.omegas[index] = spec.omega;
-    this.batch.dampingRatios[index] = spec.dampingRatio;
+    this.batch.omegas[index] = plan.omega;
+    this.batch.dampingRatios[index] = plan.dampingRatio;
 
     this.maybePrepareWasm();
     this.maybePromoteToWasm();
@@ -394,11 +413,11 @@ export class MotionEngine {
     return this.#controlsFor(animation);
   }
 
-  #animateTiming(value, to, spec) {
+  #animateTiming(value, to, plan) {
     const existing = this.byValue.get(value);
     if (existing) this.#removeAnimation(existing, 'interrupted');
 
-    if (spec.duration === 0) {
+    if (plan.durationMs === 0) {
       value.set(to, 0);
       const d = deferredControls();
       d.settle({ status: 'finished', value: to });
@@ -410,9 +429,9 @@ export class MotionEngine {
       value,
       from: value.get(),
       to,
-      durationMs: spec.duration * 1000,
+      durationMs: plan.durationMs,
       elapsedMs: 0,
-      curve: spec.curve,
+      easing: plan.easing,
       previous: value.get(),
       startAfterFrame: this.workerFrameInFlight ? this.stats.frames + 1 : this.stats.frames,
       controlState: deferredControls(),
@@ -542,6 +561,25 @@ export class MotionEngine {
     return clampedDt;
   }
 
+  #advanceSpringBlends(clampedDt) {
+    if (clampedDt <= 0) return;
+    for (const animation of this.springs) {
+      if (!animation.active || animation.blendDurationMs <= 0) continue;
+      animation.blendElapsedMs = Math.min(animation.blendDurationMs, animation.blendElapsedMs + clampedDt);
+      const progress = animation.blendDurationMs > 0 ? animation.blendElapsedMs / animation.blendDurationMs : 1;
+      animation.omega = animation.blendFromOmega + (animation.blendToOmega - animation.blendFromOmega) * progress;
+      animation.dampingRatio = animation.blendFromDampingRatio
+        + (animation.blendToDampingRatio - animation.blendFromDampingRatio) * progress;
+      if (progress >= 1) {
+        animation.omega = animation.blendToOmega;
+        animation.dampingRatio = animation.blendToDampingRatio;
+        animation.blendDurationMs = 0;
+        animation.blendElapsedMs = 0;
+      }
+      this.#syncSpringParameters(animation);
+    }
+  }
+
   #commitSpringValues() {
     for (let i = this.springs.length - 1; i >= 0; i -= 1) {
       const animation = this.springs[i];
@@ -564,7 +602,7 @@ export class MotionEngine {
       if (animation.startAfterFrame > this.stats.frames) continue;
       animation.elapsedMs += clampedDt;
       const progress = Math.min(1, animation.elapsedMs / animation.durationMs);
-      const eased = evaluateBezier(animation.curve, progress);
+      const eased = evaluateCompiledEasing(animation.easing, progress);
       const next = animation.from + (animation.to - animation.from) * eased;
       const velocity = clampedDt > 0 ? (next - animation.previous) / (clampedDt / 1000) : 0;
       animation.previous = next;
@@ -667,6 +705,7 @@ export class MotionEngine {
     const clampedDt = this.#prepareStep(dtMs);
     if (clampedDt <= 0) return;
     const driverDt = dtMs;
+    this.#advanceSpringBlends(clampedDt);
     const springCount = this.springs.length;
     if (springCount > 0) {
       this.batch.step(springCount, clampedDt / 1000);
@@ -694,6 +733,7 @@ export class MotionEngine {
     const clampedDt = this.#prepareStep(dtMs, { preferWorker: true });
     if (clampedDt <= 0) return;
     const driverDt = dtMs;
+    this.#advanceSpringBlends(clampedDt);
 
     if (this.workerBackend) this.maybePromoteToWorker();
     const springCount = this.springs.length;
@@ -760,18 +800,21 @@ export class MotionEngine {
   #ensureRunning() {
     if (!this.autoStart || this.running || this.disposed) return;
     this.running = true;
-    this.lastTime = null;
+    // Seed the clock when work is scheduled instead of burning the first RAF
+    // solely to establish a timestamp. Real RAF timestamps and performance.now()
+    // share the same time origin, so the first visible frame can advance motion.
+    this.lastTime = nowMs();
 
     const tick = (time) => {
       if (!this.running || this.disposed) return;
-      if (this.lastTime == null) {
-        this.lastTime = time;
+      const dt = time - this.lastTime;
+      this.lastTime = time;
+      // Synthetic schedulers/tests may use a different timestamp origin. Rebase
+      // once rather than feeding a negative/invalid delta into the integrators.
+      if (!Number.isFinite(dt) || dt <= 0) {
         if (this.running) this.frameId = defaultRaf(tick);
         return;
       }
-
-      const dt = time - this.lastTime;
-      this.lastTime = time;
 
       if (this.#shouldAutoUseWorker() || this.workerFrameInFlight) {
         this.stepAsync(dt)

@@ -1,4 +1,5 @@
 import { evaluateBezier } from '../core/bezier.js';
+import { compileEasing, evaluateCompiledEasing, derivativeCompiledEasing } from '../core/easing.js';
 import { defaultEngine } from '../core/default-engine.js';
 import { motionValue } from '../core/motion-value.js';
 import { inertia } from '../core/kinetics.js';
@@ -6,54 +7,6 @@ import { curves } from '../core/specs.js';
 import { createInterpolator } from '../interpolate/index.js';
 
 const EPSILON = 1e-9;
-
-const EASING_LUT_SIZE = 256;
-const easingLutCache = new WeakMap();
-const linearCompiledEasing = Object.freeze({ kind: 'linear' });
-
-function compileEasing(easing) {
-  if (typeof easing === 'function') return { kind: 'function', easing };
-  if (!easing || easing.kind !== 'bezier' || (easing.x1 === easing.y1 && easing.x2 === easing.y2)) return linearCompiledEasing;
-  const cached = easingLutCache.get(easing);
-  if (cached) return cached;
-  const values = new Float64Array(EASING_LUT_SIZE + 1);
-  for (let i = 0; i <= EASING_LUT_SIZE; i += 1) values[i] = evaluateBezier(easing, i / EASING_LUT_SIZE);
-  const compiled = { kind: 'lut', values };
-  easingLutCache.set(easing, compiled);
-  return compiled;
-}
-
-function compiledEasingValue(compiled, progress) {
-  const p = clamp(progress, 0, 1);
-  if (compiled.kind === 'linear') return p;
-  if (compiled.kind === 'function') {
-    const value = compiled.easing(p);
-    return Number.isFinite(value) ? value : p;
-  }
-  const scaled = p * EASING_LUT_SIZE;
-  const index = Math.min(EASING_LUT_SIZE - 1, Math.floor(scaled));
-  const fraction = scaled - index;
-  const values = compiled.values;
-  return values[index] + (values[index + 1] - values[index]) * fraction;
-}
-
-function compiledEasingDerivative(compiled, progress) {
-  const p = clamp(progress, 0, 1);
-  if (compiled.kind === 'linear') return 1;
-  if (compiled.kind === 'function') {
-    const epsilon = 1e-4;
-    const lo = Math.max(0, p - epsilon);
-    const hi = Math.min(1, p + epsilon);
-    if (hi - lo <= EPSILON) return 0;
-    const a = compiled.easing(lo);
-    const b = compiled.easing(hi);
-    return Number.isFinite(a) && Number.isFinite(b) ? (b - a) / (hi - lo) : 0;
-  }
-  const scaled = p * EASING_LUT_SIZE;
-  const index = Math.min(EASING_LUT_SIZE - 1, Math.floor(scaled));
-  const values = compiled.values;
-  return (values[index + 1] - values[index]) * EASING_LUT_SIZE;
-}
 
 function clamp(value, min, max) {
   return Math.min(max, Math.max(min, value));
@@ -186,11 +139,11 @@ class NumericKeyframeTrack {
     }
     const progress = (time - startTime) / span;
     const easing = this.easings[index];
-    const eased = compiledEasingValue(easing, progress);
+    const eased = evaluateCompiledEasing(easing, progress);
     const from = this.values[index];
     const delta = this.values[index + 1] - from;
     const value = from + delta * eased;
-    const velocity = velocityScale === 0 ? 0 : delta * compiledEasingDerivative(easing, progress) / span * velocityScale;
+    const velocity = velocityScale === 0 ? 0 : delta * derivativeCompiledEasing(easing, progress) / span * velocityScale;
     this.writer(value, velocity);
   }
 
@@ -245,7 +198,7 @@ class GenericKeyframeTrack {
     const index = findSegment(this.times, time);
     const span = this.times[index + 1] - this.times[index];
     const progress = span <= EPSILON ? 1 : (time - this.times[index]) / span;
-    this.writer(this.mixers[index](compiledEasingValue(this.easings[index], progress)));
+    this.writer(this.mixers[index](evaluateCompiledEasing(this.easings[index], progress)));
   }
 
   zeroVelocity() {}

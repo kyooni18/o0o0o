@@ -1,8 +1,10 @@
 export { MotionValue, motionValue } from './core/motion-value.js';
 export { MotionEngine } from './core/engine.js';
 export { FrameBudgetGovernor } from './core/frame-budget.js';
+export { compileEasing, evaluateCompiledEasing, derivativeCompiledEasing } from './core/easing.js';
 export { AnimationControls } from './core/controls.js';
 export { animate, animateVelocity, animateDecay, animateInertia, defaultEngine } from './core/default-engine.js';
+export { compileMotionPlan, resolveMotionPlan, isMotionExecutionPlan } from './core/planner.js';
 export {
   spring,
   timing,

@@ -1,10 +1,13 @@
 # Changelog
 
+## 0.2.2
+
+- Avoided redundant DOM transform/opacity writes and limited `will-change` hints to active compositor bindings.
+- Made the Node shared-worker backend retry without invalid inherited runtime flags instead of falling back to the main-thread solver.
+
 ## 0.7.0
 
 - Added renderer-independent `ScrollTracker` with normalized progress and velocity-preserving offset mapping.
-- Avoided redundant DOM transform/opacity writes and limited `will-change` hints to active compositor bindings.
-- Made the Node shared-worker backend retry without invalid inherited runtime flags instead of falling back to the main-thread solver.
 - Added `ScrollObserver`, coalescing arbitrary scroll-event bursts into one scroll-metric read/sample per animation frame.
 - Added `ScrollTimelineLink` so a paused timeline can be deterministically scrubbed by scroll progress without becoming another running engine driver.
 - Added compiled `ConstraintGraph` with affine/follow, clamp, weighted sum, mix, and reusable-buffer custom mappings.

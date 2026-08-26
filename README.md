@@ -2,7 +2,7 @@
 
 A renderer-agnostic motion runtime focused on interruptibility, low main-thread cost, smooth retargeting, and scalable execution. Vune can consume it through an adapter, but the core has no Vune, DOM, React, or Vue dependency.
 
-## Current state (0.2.1)
+## Current state (0.2.2)
 
 ### Numeric runtime
 

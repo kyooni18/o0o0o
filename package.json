@@ -1,6 +1,6 @@
 {
   "name": "o0o0o",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "type": "module",
   "description": "Renderer-agnostic adaptive motion runtime with JS/WASM/Worker execution, gestures, timelines, transitions, scroll linking, constraints, and GPU/canvas adapters.",
   "exports": {

@@ -1,9 +1,32 @@
 export type AnimationStatus = 'finished' | 'interrupted' | 'cancelled';
 export type AnimationResult = { status: AnimationStatus; value: number; reducedMotion?: boolean };
-export type SpringSpec = { kind: 'spring'; omega: number; dampingRatio: number; initialVelocity?: number; source: string };
+export type SpringSpec = { kind: 'spring'; omega: number; dampingRatio: number; initialVelocity?: number; blendDuration?: number; source: string };
 export type TimingSpec = { kind: 'timing'; duration: number; curve: BezierCurve };
 export type ProfileSpec = { kind: 'profile'; name: string; options: Record<string, number> };
 export type MotionSpec = SpringSpec | TimingSpec | ProfileSpec;
+export type SpringMotionExecutionPlan = {
+  kind: 'motion-plan';
+  route: 'spring';
+  spec: SpringSpec;
+  omega: number;
+  dampingRatio: number;
+  initialVelocity?: number;
+  blendDurationMs: number;
+};
+export type TimingMotionExecutionPlan = {
+  kind: 'motion-plan';
+  route: 'timing';
+  spec: TimingSpec;
+  durationMs: number;
+  easing: CompiledEasing;
+};
+export type ProfileMotionExecutionPlan = {
+  kind: 'motion-plan';
+  route: 'profile';
+  spec: ProfileSpec;
+};
+export type MotionExecutionPlan = SpringMotionExecutionPlan | TimingMotionExecutionPlan | ProfileMotionExecutionPlan;
+export type ResolvedMotionExecutionPlan = SpringMotionExecutionPlan | TimingMotionExecutionPlan;
 export type DecayOptions = {
   velocity?: number;
   timeConstant?: number;
@@ -42,6 +65,10 @@ export type InertiaSpec = {
 };
 export type VelocityAnimationSpec = DecaySpec | InertiaSpec;
 export type BezierCurve = { kind: 'bezier'; x1: number; y1: number; x2: number; y2: number };
+export type CompiledEasing = { kind: 'linear' } | { kind: 'function'; easing: (progress: number) => number } | { kind: 'lut'; values: Float64Array };
+export function compileEasing(easing?: BezierCurve | ((progress: number) => number)): CompiledEasing;
+export function evaluateCompiledEasing(compiled: CompiledEasing, progress: number): number;
+export function derivativeCompiledEasing(compiled: CompiledEasing, progress: number): number;
 export type WorkerMode = boolean | 'auto';
 
 export class MotionValue {
@@ -76,7 +103,7 @@ export type MotionEngineOptions = {
 
 export class MotionEngine {
   constructor(options?: MotionEngineOptions);
-  animate(value: MotionValue, to: number, spec?: MotionSpec): AnimationControls;
+  animate(value: MotionValue, to: number, spec?: MotionSpec | MotionExecutionPlan): AnimationControls;
   animateVelocity(value: MotionValue, spec?: VelocityAnimationSpec | InertiaOptions): AnimationControls;
   addDriver(driver: { step(dtMs: number): boolean | void; owns?(value: MotionValue): boolean; interruptValue?(value: MotionValue, status?: 'cancelled' | 'interrupted'): boolean | void; onEngineDispose?(): void }): () => void;
   removeDriver(driver: object): boolean;
@@ -142,12 +169,12 @@ export class FrameBudgetGovernor {
 }
 
 export const defaultEngine: MotionEngine;
-export function animate(value: MotionValue, to: number, spec?: MotionSpec): AnimationControls;
+export function animate(value: MotionValue, to: number, spec?: MotionSpec | MotionExecutionPlan): AnimationControls;
 export function animateVelocity(value: MotionValue, spec?: VelocityAnimationSpec | InertiaOptions): AnimationControls;
 export function animateDecay(value: MotionValue, options?: DecayOptions): AnimationControls;
 export function animateInertia(value: MotionValue, options?: InertiaOptions): AnimationControls;
-export function spring(options?: { response?: number; dampingRatio?: number; initialVelocity?: number }): SpringSpec;
-export namespace spring { function physics(options?: { mass?: number; stiffness?: number; damping?: number; initialVelocity?: number }): SpringSpec; }
+export function spring(options?: { response?: number; dampingRatio?: number; initialVelocity?: number; blendDuration?: number }): SpringSpec;
+export namespace spring { function physics(options?: { mass?: number; stiffness?: number; damping?: number; initialVelocity?: number; blendDuration?: number }): SpringSpec; }
 export function timing(options?: { duration?: number; curve?: BezierCurve }): TimingSpec;
 export function cubicBezier(x1: number, y1: number, x2: number, y2: number): BezierCurve;
 export const curves: Record<'linear' | 'easeIn' | 'easeOut' | 'easeInOut' | 'smooth', BezierCurve>;
@@ -157,6 +184,9 @@ export function bouncy(options?: { responseBias?: number }): ProfileSpec;
 export function gentle(options?: { responseBias?: number }): ProfileSpec;
 export function interactive(options?: { responseBias?: number }): ProfileSpec;
 export function resolveMotionSpec(spec: MotionSpec | undefined, from: number, to: number): SpringSpec | TimingSpec;
+export function isMotionExecutionPlan(value: unknown): value is MotionExecutionPlan;
+export function compileMotionPlan(spec?: MotionSpec | MotionExecutionPlan): MotionExecutionPlan;
+export function resolveMotionPlan(plan: MotionSpec | MotionExecutionPlan | undefined, from: number, to: number): ResolvedMotionExecutionPlan;
 export function decay(options?: DecayOptions): DecaySpec;
 export function inertia(options?: InertiaOptions): InertiaSpec;
 export function projectDecayTarget(value: number, velocity: number, spec: DecaySpec | InertiaSpec): number;
