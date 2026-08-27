@@ -32,6 +32,7 @@ A renderer-agnostic motion runtime focused on interruptibility, low main-thread 
 - Overlapping `stepAsync()` calls are serialized at the engine level as well as the backend level.
 - Supported environments use `Atomics.waitAsync()` for completion, eliminating the per-frame Worker `done` message. A message fallback remains for environments without it.
 - Worker failure restores authoritative `MotionValue` state before falling back to the local shared-WASM path.
+- Optional WebGPU Compute promotion (`gpu: 'auto'`) runs dense spring batches in a compute shader with asynchronous readback and automatically falls back when WebGPU is unavailable.
 
 ### Frame-budget governor
 
@@ -557,7 +558,17 @@ const gpuValues = createWebGPUBufferBinder(device, uniformBuffer, [
 ], { floatCount: 8 });
 ```
 
-These packages are renderer bridges, not a GPU physics backend. A future WebGPU compute solver can be added independently for particle/mesh workloads large enough to amortize dispatch overhead.
+`WebGPUSpringBatch` is also available for direct dense spring workloads. It uses one storage buffer, one compute dispatch per bounded solver substep, and one readback per frame. Use it for sufficiently large batches; small interactive animations should stay on JS/WASM to avoid GPU submission and readback overhead.
+
+```js
+import { MotionEngine, motionValue, spring } from 'o0o0o';
+
+const engine = new MotionEngine({ gpu: 'auto', gpuThreshold: 4096 });
+const value = motionValue(0);
+engine.animate(value, 1, spring());
+await engine.stepAsync(16.6667);
+console.log(engine.getBackendPlan().gpu);
+```
 
 ## Package entry points
 
@@ -610,6 +621,6 @@ The numeric benchmarks intentionally exclude browser layout, paint, compositing,
 
 ## Deliberately outside the numeric core
 
-Renderer-specific layout measurement, DOM style parsing, material rendering, path rendering, and framework bindings remain adapters or optional packages. Canvas/WebGL/WebGPU now have lightweight value-to-renderer bridges, while GPU compute simulation intentionally remains outside the numeric core.
+Renderer-specific layout measurement, DOM style parsing, material rendering, path rendering, and framework bindings remain adapters or optional packages. Canvas/WebGL/WebGPU have lightweight value-to-renderer bridges, while dense WebGPU spring compute is an optional asynchronous backend selected by `MotionEngine`.
 
-The next useful layers are a true WebGPU compute backend for massive particle/mesh fields, richer rotated/skewed shared-layout geometry, declarative constraint presets, and framework bindings such as Vune.
+The next useful layers are a particle/mesh compute backend, richer rotated/skewed shared-layout geometry, declarative constraint presets, and framework bindings such as Vune.

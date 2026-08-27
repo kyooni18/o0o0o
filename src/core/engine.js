@@ -30,6 +30,9 @@ export class MotionEngine {
     maxWasmMotions = 65536,
     worker = 'auto',
     workerThreshold = 4096,
+    gpu = 'auto',
+    gpuThreshold = 4096,
+    gpuDevice = null,
     autoWorkerScheduler = true,
     adaptiveBackends = true,
     frameBudgetMs = 8,
@@ -41,6 +44,9 @@ export class MotionEngine {
     this.maxWasmMotions = Math.max(1, Math.floor(maxWasmMotions));
     this.workerMode = worker;
     this.workerThreshold = Math.max(1, Math.floor(workerThreshold));
+    this.gpuMode = gpu;
+    this.gpuThreshold = Math.max(1, Math.floor(gpuThreshold));
+    this.gpuDevice = gpuDevice;
     this.autoWorkerScheduler = autoWorkerScheduler;
     this.adaptiveBackends = adaptiveBackends;
     this.respectReducedMotion = respectReducedMotion;
@@ -65,11 +71,15 @@ export class MotionEngine {
     this.workerBackend = null;
     this.workerPromise = null;
     this.workerUnavailable = false;
+    this.gpuBackend = null;
+    this.gpuPromise = null;
+    this.gpuUnavailable = false;
 
-    // While a Worker is stepping shared spring memory, mutable commands that
-    // touch an in-flight slot are buffered until that frame completes. Adds at
-    // indices beyond the submitted count are safe and can be initialized now.
+    // While an asynchronous backend is stepping spring memory, mutable
+    // commands that touch an in-flight slot are buffered until that frame
+    // completes. Adds beyond the submitted count can be initialized now.
     this.workerFrameInFlight = false;
+    this.gpuFrameInFlight = false;
     this.inFlightSpringCount = 0;
     this.pendingSpringSync = new Set();
     this.deferredSpringRemovals = new Set();
@@ -81,8 +91,11 @@ export class MotionEngine {
       asyncFrames: 0,
       workerFrames: 0,
       workerFailures: 0,
+      gpuFrames: 0,
+      gpuFailures: 0,
       promotedToWasm: false,
       promotedToWorker: false,
+      promotedToGpu: false,
       backend: 'js',
       lastDtMs: 0,
       lastStepWallMs: 0,
@@ -92,6 +105,7 @@ export class MotionEngine {
       budgetLevel: 'idle',
       effectiveWasmThreshold: this.wasmThreshold,
       effectiveWorkerThreshold: this.workerThreshold,
+      effectiveGpuThreshold: this.gpuThreshold,
       activeSprings: 0,
       activeKinetics: 0,
       activeDrivers: 0,
@@ -100,6 +114,7 @@ export class MotionEngine {
 
     if (wasm === true) this.prepareWasm().catch(() => {});
     if (worker === true) this.prepareWorker().catch(() => {});
+    if (gpu === true) this.prepareGpu().catch(() => {});
   }
 
   addDriver(driver) {
@@ -168,6 +183,31 @@ export class MotionEngine {
     return this.workerPromise;
   }
 
+  async prepareGpu() {
+    if (this.gpuMode === false || this.gpuUnavailable || this.disposed) return null;
+    if (this.gpuBackend) return this.gpuBackend;
+    if (this.gpuPromise) return this.gpuPromise;
+    this.gpuPromise = import('../webgpu/spring-batch.js')
+      .then(({ WebGPUSpringBatch }) => WebGPUSpringBatch.create(this.maxWasmMotions, this.gpuDevice))
+      .then((backend) => {
+        if (this.disposed) {
+          backend.dispose();
+          return null;
+        }
+        this.gpuBackend = backend;
+        return backend;
+      })
+      .catch((error) => {
+        if (this.gpuMode === true) throw error;
+        this.gpuUnavailable = true;
+        return null;
+      })
+      .finally(() => {
+        this.gpuPromise = null;
+      });
+    return this.gpuPromise;
+  }
+
   #effectiveWasmThreshold() {
     if (!this.adaptiveBackends || !this.frameBudget) return this.wasmThreshold;
     return this.frameBudget.wasmThreshold(this.wasmThreshold, this.activeSpringCount);
@@ -178,9 +218,15 @@ export class MotionEngine {
     return this.frameBudget.workerThreshold(this.workerThreshold, this.activeSpringCount);
   }
 
+  #effectiveGpuThreshold() {
+    if (!this.adaptiveBackends || !this.frameBudget) return this.gpuThreshold;
+    return this.frameBudget.workerThreshold(this.gpuThreshold, this.activeSpringCount);
+  }
+
   #updateThresholdStats() {
     this.stats.effectiveWasmThreshold = this.#effectiveWasmThreshold();
     this.stats.effectiveWorkerThreshold = this.#effectiveWorkerThreshold();
+    this.stats.effectiveGpuThreshold = this.#effectiveGpuThreshold();
     this.stats.activeSprings = this.activeSpringCount;
     this.stats.activeKinetics = this.kinetics.length;
     this.stats.activeDrivers = this.drivers.size;
@@ -213,8 +259,14 @@ export class MotionEngine {
     this.prepareWorker().catch(() => {});
   }
 
+  maybePrepareGpu() {
+    if (this.gpuMode === false || this.gpuUnavailable || this.gpuBackend || this.gpuPromise || this.disposed) return;
+    if (this.activeSpringCount < this.#effectiveGpuThreshold()) return;
+    this.prepareGpu().catch(() => {});
+  }
+
   maybePromoteToWorker() {
-    if (!this.workerBackend || this.batch === this.workerBackend || this.workerFrameInFlight) return false;
+    if (!this.workerBackend || this.batch === this.workerBackend || this.batch.kind === 'webgpu' || this.workerFrameInFlight || this.gpuFrameInFlight) return false;
     if (this.activeSpringCount < this.#effectiveWorkerThreshold()) return false;
     if (this.springs.length > this.workerBackend.capacity) return false;
     this.batch.ensureCapacity(this.springs.length);
@@ -222,6 +274,29 @@ export class MotionEngine {
     this.batch = this.workerBackend;
     this.stats.promotedToWorker = true;
     this.stats.backend = `shared-wasm-${this.workerBackend.variant}`;
+    this.#updateThresholdStats();
+    return true;
+  }
+
+  maybePromoteToGpu() {
+    if (!this.gpuBackend || this.batch === this.gpuBackend || this.workerFrameInFlight || this.gpuFrameInFlight) return false;
+    if (this.activeSpringCount < this.#effectiveGpuThreshold()) return false;
+    if (this.springs.length > this.gpuBackend.capacity) return false;
+    this.batch.ensureCapacity(this.springs.length);
+    this.batch.copyInto(this.gpuBackend, this.springs.length);
+    this.batch = this.gpuBackend;
+    this.stats.promotedToGpu = true;
+    this.stats.backend = 'webgpu-compute';
+    this.#updateThresholdStats();
+    return true;
+  }
+
+  #demoteGpuToJs() {
+    if (this.batch.kind !== 'webgpu') return false;
+    const next = new JsSpringBatch(Math.max(256, this.springs.length));
+    this.batch.copyInto(next, this.springs.length);
+    this.batch = next;
+    this.stats.backend = 'js';
     this.#updateThresholdStats();
     return true;
   }
@@ -321,9 +396,9 @@ export class MotionEngine {
     return this.#controlsFor(animation);
   }
 
-  #slotIsWorkerLocked(index) {
-    return this.workerFrameInFlight
-      && this.batch.kind === 'worker-wasm'
+  #slotIsAsyncLocked(index) {
+    return ((this.workerFrameInFlight && this.batch.kind === 'worker-wasm')
+      || (this.gpuFrameInFlight && this.batch.kind === 'webgpu'))
       && index >= 0
       && index < this.inFlightSpringCount;
   }
@@ -363,7 +438,7 @@ export class MotionEngine {
       }
       if (Number.isFinite(plan.initialVelocity)) existing.pendingVelocityOverride = plan.initialVelocity;
 
-      if (this.#slotIsWorkerLocked(existing.index)) this.pendingSpringSync.add(existing);
+      if (this.#slotIsAsyncLocked(existing.index)) this.pendingSpringSync.add(existing);
       else this.#syncSpringParameters(existing);
 
       this.#updateThresholdStats();
@@ -408,6 +483,7 @@ export class MotionEngine {
     this.maybePrepareWasm();
     this.maybePromoteToWasm();
     this.maybePrepareWorker();
+    this.maybePrepareGpu();
     this.#updateThresholdStats();
     this.#ensureRunning();
     return this.#controlsFor(animation);
@@ -433,7 +509,7 @@ export class MotionEngine {
       elapsedMs: 0,
       easing: plan.easing,
       previous: value.get(),
-      startAfterFrame: this.workerFrameInFlight ? this.stats.frames + 1 : this.stats.frames,
+      startAfterFrame: (this.workerFrameInFlight || this.gpuFrameInFlight) ? this.stats.frames + 1 : this.stats.frames,
       controlState: deferredControls(),
     };
     this.timings.push(animation);
@@ -496,7 +572,7 @@ export class MotionEngine {
   #removeAnimation(animation, status) {
     if (animation.type === 'spring') {
       if (!animation.active) return;
-      if (this.workerFrameInFlight && this.batch.kind === 'worker-wasm') {
+      if (this.#slotIsAsyncLocked(animation.index)) {
         this.#logicalRemoveSpring(animation, status);
         this.pendingSpringSync.delete(animation);
         this.deferredSpringRemovals.add(animation);
@@ -550,13 +626,17 @@ export class MotionEngine {
     this.stats.frames += 1;
     this.stats.lastDtMs = clampedDt;
     this.maybePrepareWasm();
+    this.maybePrepareGpu();
 
-    if (preferWorker && this.workerBackend && this.activeSpringCount >= this.#effectiveWorkerThreshold()) {
+    if (preferWorker && this.gpuBackend && this.activeSpringCount >= this.#effectiveGpuThreshold()) {
+      this.maybePromoteToGpu();
+    } else if (preferWorker && this.workerBackend && this.activeSpringCount >= this.#effectiveWorkerThreshold()) {
       this.maybePromoteToWorker();
     } else {
       this.maybePromoteToWasm();
     }
     this.maybePrepareWorker();
+    this.maybePrepareGpu();
     this.#updateThresholdStats();
     return clampedDt;
   }
@@ -700,7 +780,8 @@ export class MotionEngine {
 
   step(dtMs) {
     if (this.disposed) return;
-    if (this.workerFrameInFlight) throw new Error('Cannot call step() while a Worker frame is in flight. Use stepAsync() or wait for the current frame.');
+    if (this.workerFrameInFlight || this.gpuFrameInFlight) throw new Error('Cannot call step() while an asynchronous frame is in flight. Use stepAsync() or wait for the current frame.');
+    this.#demoteGpuToJs();
     const started = nowMs();
     const clampedDt = this.#prepareStep(dtMs);
     if (clampedDt <= 0) return;
@@ -735,12 +816,53 @@ export class MotionEngine {
     const driverDt = dtMs;
     this.#advanceSpringBlends(clampedDt);
 
+    if (this.gpuBackend) this.maybePromoteToGpu();
     if (this.workerBackend) this.maybePromoteToWorker();
     const springCount = this.springs.length;
     let usedWorker = false;
     let dispatchCost = 0;
 
     if (springCount > 0) {
+      if (this.batch.kind === 'webgpu' && this.gpuBackend === this.batch && !this.gpuUnavailable) {
+        this.stats.backend = 'webgpu-compute';
+        this.gpuFrameInFlight = true;
+        this.inFlightSpringCount = springCount;
+        const dispatchStart = nowMs();
+        const gpuPromise = this.batch.stepAsync(springCount, clampedDt / 1000);
+        dispatchCost = nowMs() - dispatchStart;
+
+        try {
+          await gpuPromise;
+        } catch (error) {
+          this.gpuFrameInFlight = false;
+          this.inFlightSpringCount = 0;
+          this.stats.gpuFailures += 1;
+          this.gpuUnavailable = true;
+          this.gpuBackend?.dispose();
+          this.gpuBackend = null;
+          this.#demoteGpuToJs();
+          this.#flushDeferredSpringMutations();
+          if (!this.disposed) this.#restoreBatchFromMotionValues();
+          this.stats.backend = this.batch?.variant ? `wasm-${this.batch.variant}` : this.batch?.kind ?? 'js';
+          throw error;
+        }
+
+        const resumed = nowMs();
+        this.gpuFrameInFlight = false;
+        this.inFlightSpringCount = 0;
+        this.#flushDeferredSpringMutations();
+        if (!this.disposed) this.#commitSpringValues();
+        if (!this.disposed) this.#stepTimings(clampedDt);
+        if (!this.disposed) this.#stepKinetics(clampedDt);
+        if (!this.disposed) this.#stepDrivers(driverDt);
+        const ended = nowMs();
+        const mainThreadMs = dispatchCost + (ended - resumed);
+        this.#recordPerformance(mainThreadMs, ended - started, { async: true, worker: false });
+        this.stats.gpuFrames += 1;
+        if (!this.#hasWork()) this.#stopLoop();
+        return;
+      }
+
       if (this.batch.kind === 'worker-wasm' && this.workerBackend === this.batch && !this.workerUnavailable) {
         usedWorker = true;
         this.stats.backend = `worker-wasm-${this.batch.variant}`;
@@ -792,8 +914,9 @@ export class MotionEngine {
   }
 
   #shouldAutoUseWorker() {
-    if (!this.autoWorkerScheduler || this.workerMode === false || this.workerUnavailable) return false;
-    if (!this.workerBackend) return false;
+    if (!this.autoWorkerScheduler) return false;
+    if (this.gpuBackend && !this.gpuUnavailable && this.activeSpringCount >= this.#effectiveGpuThreshold()) return true;
+    if (this.workerMode === false || this.workerUnavailable || !this.workerBackend) return false;
     return this.activeSpringCount >= this.#effectiveWorkerThreshold();
   }
 
@@ -816,7 +939,7 @@ export class MotionEngine {
         return;
       }
 
-      if (this.#shouldAutoUseWorker() || this.workerFrameInFlight) {
+      if (this.#shouldAutoUseWorker() || this.workerFrameInFlight || this.gpuFrameInFlight) {
         this.stepAsync(dt)
           .catch(() => {})
           .finally(() => {
@@ -864,6 +987,13 @@ export class MotionEngine {
         threshold: this.stats.effectiveWorkerThreshold,
         inFlight: this.workerFrameInFlight,
       },
+      gpu: {
+        mode: this.gpuMode,
+        ready: Boolean(this.gpuBackend),
+        unavailable: this.gpuUnavailable,
+        threshold: this.stats.effectiveGpuThreshold,
+        inFlight: this.gpuFrameInFlight,
+      },
       budget: this.frameBudget?.snapshot() ?? null,
     };
   }
@@ -886,6 +1016,8 @@ export class MotionEngine {
     this.deferredSpringRemovals.clear();
     this.workerBackend?.dispose();
     this.workerBackend = null;
+    this.gpuBackend?.dispose();
+    this.gpuBackend = null;
     this.#updateThresholdStats();
   }
 }

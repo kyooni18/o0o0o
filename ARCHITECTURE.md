@@ -35,6 +35,10 @@ small workload
      v
     JS  ---- pressure/count ----> main-thread WASM SIMD
                                       |
+                                      | pressure/count + WebGPU support (async)
+                                      v
+                              WebGPU Compute + readback
+                                      |
                                       | pressure/count + SAB support
                                       v
                               Worker + shared WASM
@@ -415,9 +419,11 @@ many MotionValue commits
         +-- WebGL: cached locations -> dirty uniform uploads
         |
         +-- WebGPU: retained Float32 packing -> one writeBuffer
+        |
+        `-- WebGPU Compute: storage buffer -> bounded dispatches -> one readback
 ```
 
-No renderer adapter changes the solver or motion semantics. Canvas/WebGL/WebGPU work remains tree-shakable behind package subpaths. The WebGPU bridge is deliberately an upload adapter, not a compute-spring backend; GPU simulation should only be introduced for workloads large enough to amortize command encoding and dispatch.
+No renderer adapter changes the solver or motion semantics. Canvas/WebGL/WebGPU work remains tree-shakable behind package subpaths. WebGPU Compute is an optional asynchronous spring backend; it is selected only for workloads large enough to amortize command encoding and readback.
 
 ## Hot-path rules
 
@@ -458,6 +464,7 @@ No renderer adapter changes the solver or motion semantics. Canvas/WebGL/WebGPU 
 - Large batches competing with input/layout: Worker + shared WASM minimizes main-thread occupancy.
 - Fixed compositor-friendly keyframes: WAAPI escape hatch.
 - Canvas/WebGL/WebGPU value bridges: renderer-specific uploads/draw invalidation outside core.
-- Massive particle/mesh fields: future WebGPU compute backend, only when dispatch overhead can be amortized.
+- Large spring batches: WebGPU Compute, only when dispatch and readback overhead can be amortized.
+- Massive particle/mesh fields: a separate future compute backend.
 
 Backend choice remains an optimization detail. Public motion semantics should stay stable across execution locations.

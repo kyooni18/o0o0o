@@ -1,4 +1,5 @@
 import { FrameBatcher } from '../render/frame-batcher.js';
+export { WebGPUSpringBatch } from './spring-batch.js';
 
 function normalizeBinding(binding, fallbackIndex) {
   if (binding?.get) return { value: binding, index: fallbackIndex };

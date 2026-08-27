@@ -50,3 +50,4 @@ export { StateTransitionGraph, TransitionController, PresenceController, createS
 
 export { ScrollTracker, ScrollObserver, ScrollTimelineLink, createScrollTracker, observeScroll, readScrollMetrics, bindScrollTimeline } from './scroll/index.js';
 export { ConstraintNode, ConstraintGraph, createConstraintGraph } from './constraints/index.js';
+export { WebGPUSpringBatch } from './webgpu/index.js';

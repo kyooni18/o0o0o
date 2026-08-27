@@ -4,6 +4,7 @@
 
 - Avoided redundant DOM transform/opacity writes and limited `will-change` hints to active compositor bindings.
 - Made the Node shared-worker backend retry without invalid inherited runtime flags instead of falling back to the main-thread solver.
+- Added optional WebGPU Compute spring promotion with asynchronous readback, `gpu`/`gpuThreshold` engine options, telemetry, and automatic fallback.
 
 ## 0.7.0
 

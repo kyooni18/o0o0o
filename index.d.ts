@@ -70,6 +70,7 @@ export function compileEasing(easing?: BezierCurve | ((progress: number) => numb
 export function evaluateCompiledEasing(compiled: CompiledEasing, progress: number): number;
 export function derivativeCompiledEasing(compiled: CompiledEasing, progress: number): number;
 export type WorkerMode = boolean | 'auto';
+export type GpuMode = boolean | 'auto';
 
 export class MotionValue {
   constructor(initial?: number);
@@ -95,6 +96,9 @@ export type MotionEngineOptions = {
   maxWasmMotions?: number;
   worker?: WorkerMode;
   workerThreshold?: number;
+  gpu?: GpuMode;
+  gpuThreshold?: number;
+  gpuDevice?: unknown;
   autoWorkerScheduler?: boolean;
   adaptiveBackends?: boolean;
   frameBudgetMs?: number | false;
@@ -112,19 +116,24 @@ export class MotionEngine {
   stepAsync(dtMs: number): Promise<void>;
   prepareWasm(): Promise<unknown>;
   prepareWorker(): Promise<unknown>;
+  prepareGpu(): Promise<unknown>;
   maybePromoteToWasm(): void;
   maybePromoteToWorker(): boolean;
+  maybePromoteToGpu(): boolean;
   dispose(): void;
   readonly stats: {
     frames: number;
     promotedToWasm: boolean;
     promotedToWorker: boolean;
+    promotedToGpu: boolean;
     backend: string;
     lastDtMs: number;
     syncFrames: number;
     asyncFrames: number;
     workerFrames: number;
     workerFailures: number;
+    gpuFrames: number;
+    gpuFailures: number;
     lastStepWallMs: number;
     lastMainThreadMs: number;
     emaMainThreadMs: number;
@@ -143,6 +152,7 @@ export class MotionEngine {
     activeKinetics: number;
     wasm: { mode: 'auto' | boolean; ready: boolean; threshold: number };
     worker: { mode: WorkerMode; ready: boolean; unavailable: boolean; threshold: number; inFlight: boolean };
+    gpu: { mode: GpuMode; ready: boolean; unavailable: boolean; threshold: number; inFlight: boolean };
     budget: FrameBudgetSnapshot | null;
   };
 }
@@ -195,6 +205,7 @@ export function stepDampedSpring(position: number, velocity: number, target: num
 export function delay(milliseconds: number): Promise<void>;
 export function parallel(...factories: Array<(() => AnimationControls | Promise<unknown>) | Promise<unknown>>): Promise<unknown[]>;
 export function sequence(...factories: Array<(() => AnimationControls | Promise<unknown>) | Promise<unknown>>): Promise<unknown[]>;
+export { WebGPUSpringBatch } from './src/webgpu/index.js';
 
 export type Color = { r: number; g: number; b: number; a?: number };
 export type ColorInput = string | Color | [number, number, number] | [number, number, number, number];
