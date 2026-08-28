@@ -2,6 +2,8 @@ import { compileEasing } from './easing.js';
 import { resolveMotionSpec, smooth } from './specs.js';
 
 const compiledPlans = new WeakMap();
+const resolvedProfilePlans = new WeakMap();
+const maximumResolvedProfilePlans = 64;
 const defaultProfile = smooth();
 
 function freezePlan(plan) {
@@ -57,6 +59,14 @@ export function compileMotionPlan(requestedSpec) {
 export function resolveMotionPlan(requestedPlan, from, to) {
   const plan = compileMotionPlan(requestedPlan);
   if (plan.route !== 'profile') return plan;
+  const distance = Math.abs(to - from);
+  let cache = resolvedProfilePlans.get(plan.spec);
+  if (!cache) { cache = new Map(); resolvedProfilePlans.set(plan.spec, cache); }
+  const cached = cache.get(distance);
+  if (cached) { cache.delete(distance); cache.set(distance, cached); return cached; }
   const resolved = resolveMotionSpec(plan.spec, from, to);
-  return compileResolvedSpec(resolved);
+  const compiled = compileResolvedSpec(resolved);
+  cache.set(distance, compiled);
+  while (cache.size > maximumResolvedProfilePlans) cache.delete(cache.keys().next().value);
+  return compiled;
 }

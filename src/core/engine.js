@@ -368,9 +368,11 @@ export class MotionEngine {
     const finalTarget = spec.kind === 'inertia'
       ? clampToBounds(projectedTarget, spec.min, spec.max)
       : projectedTarget;
+    const index = this.kinetics.length;
 
     const animation = {
       type: 'kinetic',
+      index,
       kind: spec.kind,
       value,
       mode: outside == null ? 'decay' : 'spring',
@@ -500,8 +502,10 @@ export class MotionEngine {
       return new AnimationControls(() => {}, () => {}, d.finished);
     }
 
+    const index = this.timings.length;
     const animation = {
       type: 'timing',
+      index,
       value,
       from: value.get(),
       to,
@@ -583,10 +587,14 @@ export class MotionEngine {
       this.#physicalRemoveSpring(animation);
     } else {
       const list = animation.type === 'timing' ? this.timings : this.kinetics;
-      const index = list.indexOf(animation);
-      if (index >= 0) {
+      const index = animation.index;
+      if (index >= 0 && list[index] === animation) {
         const last = list.pop();
-        if (last !== animation && last) list[index] = last;
+        if (last !== animation && last) {
+          list[index] = last;
+          last.index = index;
+        }
+        animation.index = -1;
       }
       if (this.byValue.get(animation.value) === animation) this.byValue.delete(animation.value);
       animation.controlState.settle({ status, value: animation.value.get() });

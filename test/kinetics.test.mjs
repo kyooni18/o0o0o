@@ -38,6 +38,24 @@ test('decay is frame-rate independent and converges to its projected target', as
   assert.equal((await cb.finished).status, 'finished');
 });
 
+test('kinetic removal stays slot-indexed after swap removal', async () => {
+  const runtime = engine();
+  const a = motionValue(0), b = motionValue(0), c = motionValue(0);
+  const spec = decay({ velocity: 1000, timeConstant: 1 });
+  const controlsA = runtime.animateVelocity(a, spec);
+  const controlsB = runtime.animateVelocity(b, spec);
+  const controlsC = runtime.animateVelocity(c, spec);
+  runtime.kinetics.indexOf = () => { throw new Error('kinetic removal performed a linear search'); };
+  runtime.stop(b);
+  assert.equal((await controlsB.finished).status, 'cancelled');
+  assert.equal(runtime.kinetics[1].value, c);
+  assert.equal(runtime.kinetics[1].index, 1);
+  runtime.stop(c); runtime.stop(a);
+  assert.equal((await controlsC.finished).status, 'cancelled');
+  assert.equal((await controlsA.finished).status, 'cancelled');
+  assert.equal(runtime.kinetics.length, 0);
+});
+
 test('inertia carries release velocity into a bounded spring and settles exactly', async () => {
   const runtime = engine();
   const x = motionValue(50);

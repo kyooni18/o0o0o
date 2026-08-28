@@ -33,7 +33,9 @@ test('spring plans preserve physical retargeting and adaptive profiles resolve l
   assert.equal(plan.route, 'spring');
   const profile = compileMotionPlan(smooth());
   assert.equal(profile.route, 'profile');
-  assert.equal(resolveMotionPlan(profile, 0, 100).route, 'spring');
+  const firstDistancePlan = resolveMotionPlan(profile, 0, 100);
+  assert.equal(firstDistancePlan.route, 'spring');
+  assert.strictEqual(resolveMotionPlan(profile, 300, 400), firstDistancePlan);
   assert.notEqual(resolveMotionPlan(profile, 0, 100).omega, resolveMotionPlan(profile, 0, 900).omega);
 
   const engine = new MotionEngine({ autoStart: false, wasm: false });
