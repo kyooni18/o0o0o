@@ -8,6 +8,10 @@
       "types": "./index.d.ts",
       "default": "./src/index.js"
     },
+    "./core": {
+      "types": "./src/core/index.d.ts",
+      "default": "./src/core/index.js"
+    },
     "./dom": {
       "types": "./src/dom/index.d.ts",
       "default": "./src/dom/index.js"
@@ -15,6 +19,10 @@
     "./interpolate": {
       "types": "./src/interpolate/index.d.ts",
       "default": "./src/interpolate/index.js"
+    },
+    "./interpolate/css": {
+      "types": "./src/interpolate/css.d.ts",
+      "default": "./src/interpolate/css.js"
     },
     "./layout": {
       "types": "./src/layout/index.d.ts",

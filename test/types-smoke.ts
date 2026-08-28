@@ -1,3 +1,5 @@
+import { animate as animateCore, compileMotionPlan as compileCoreMotionPlan, spring as coreSpring } from 'o0o0o/core';
+import { createInterpolator as createCssInterpolator } from 'o0o0o/interpolate/css';
 import {
   FrameBudgetGovernor,
   MotionEngine,
@@ -55,6 +57,10 @@ animatePath(svgPath, 'M0 0 L1 1', 'M0 0 L2 2', smooth(), { engine, precision: 3 
 createLayoutTransition(element, { engine, spec: smooth() });
 void SharedSpringWorkerBackend.isSupported();
 void createSharedWasmMemory;
+
+const leanControl = animateCore(x, 1, compileCoreMotionPlan(coreSpring({ response: 0.2, dampingRatio: 1 })));
+leanControl.cancel();
+void createCssInterpolator('#000', '#fff', { type: 'color' })(0.5);
 
 import { createPhaseTimeline, stagger, timeline as createTimeline } from 'o0o0o/timeline';
 const timelineX = motionValue(0);
