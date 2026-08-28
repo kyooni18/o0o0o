@@ -596,6 +596,7 @@ o0o0o/worker
 ```sh
 npm run build:wasm
 npm test
+npm run test:full
 npm run typecheck
 npm run bench -- 10000 600
 npm run bench:worker -- 10000 300
@@ -607,6 +608,9 @@ npm run bench:constraints -- 10000 1000
 npm run bench:scroll -- 500000
 npm run bench:renderers -- 1000 500
 ```
+
+`npm test` runs the focused motion suite; `npm run test:full` runs every
+non-browser test file.
 
 `build:wasm` emits four binaries:
 

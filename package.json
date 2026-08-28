@@ -80,7 +80,9 @@
   "types": "./index.d.ts",
   "scripts": {
     "build:wasm": "bash wasm/build.sh",
-    "test": "node --test test/*.test.mjs",
+    "test": "pnpm run test:focused",
+    "test:focused": "node --test test/motion-value.test.mjs test/spring.test.mjs test/timing.test.mjs test/interpolation.test.mjs test/layout.test.mjs test/material.test.mjs test/planner.test.mjs test/timeline.test.mjs test/transition.test.mjs test/gesture.test.mjs",
+    "test:full": "node --test test/*.test.mjs",
     "bench": "node bench/springs.mjs",
     "bench:worker": "node bench/worker-springs.mjs",
     "typecheck": "tsc -p tsconfig.types.json",
