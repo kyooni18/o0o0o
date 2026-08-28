@@ -101,3 +101,62 @@ test('DOM adapter avoids transform work for direct and opacity-only bindings', a
   assert.equal(opacityElement.style.willChange, '');
   engine.dispose();
 });
+
+test('DOM style ownership replaces only overlapping properties', async () => {
+  const { cancelStyleAnimations, ownStyleAnimation } = await import('../src/dom/index.js');
+  const element = fakeElement();
+
+  const deferredControl = () => {
+    let resolve;
+    let cancelled = 0;
+    const finished = new Promise((done) => { resolve = done; });
+    return {
+      finished,
+      cancel() {
+        cancelled += 1;
+        resolve({ status: 'cancelled', value: 0 });
+      },
+      get cancelled() { return cancelled; },
+    };
+  };
+
+  const opacityA = deferredControl();
+  const transform = deferredControl();
+  const opacityB = deferredControl();
+
+  ownStyleAnimation(element, 'opacity', opacityA);
+  ownStyleAnimation(element, 'transform', transform);
+  ownStyleAnimation(element, 'opacity', opacityB);
+
+  assert.equal(opacityA.cancelled, 1);
+  assert.equal(transform.cancelled, 0);
+  assert.equal(opacityB.cancelled, 0);
+
+  // Let the replaced control settle. Its cleanup must not erase opacityB.
+  await Promise.resolve();
+  assert.equal(cancelStyleAnimations(element, 'opacity'), 1);
+  assert.equal(opacityB.cancelled, 1);
+  assert.equal(transform.cancelled, 0);
+
+  assert.equal(cancelStyleAnimations(element, 'transform'), 1);
+  assert.equal(transform.cancelled, 1);
+});
+
+test('DOM style ownership cancels a multi-property control only once', async () => {
+  const { cancelStyleAnimations, ownStyleAnimation } = await import('../src/dom/index.js');
+  const element = fakeElement();
+  let cancelled = 0;
+  let resolve;
+  const control = {
+    finished: new Promise((done) => { resolve = done; }),
+    cancel() {
+      cancelled += 1;
+      resolve({ status: 'cancelled', value: 0 });
+    },
+  };
+
+  ownStyleAnimation(element, ['opacity', 'filter'], control);
+  assert.equal(cancelStyleAnimations(element, ['opacity', 'filter']), 1);
+  assert.equal(cancelled, 1);
+  await control.finished;
+});

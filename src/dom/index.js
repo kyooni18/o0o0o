@@ -2,6 +2,7 @@ import { animateInterpolated } from '../interpolate/index.js';
 import { materialToCss } from '../material/index.js';
 
 const queues = new WeakMap();
+const styleAnimationOwners = new WeakMap();
 const dirtyElements = new Set();
 let globalCommitScheduled = false;
 let commitScheduler = 'microtask';
@@ -173,6 +174,62 @@ export function animateStyle(element, property, from, to, spec, options = {}) {
     state.direct.set(property, String(value));
     scheduleCommit(element, state);
   }, { ...options, type: inferredType });
+}
+
+function styleOwnerMap(element) {
+  let owners = styleAnimationOwners.get(element);
+  if (!owners) {
+    owners = new Map();
+    styleAnimationOwners.set(element, owners);
+  }
+  return owners;
+}
+
+export function cancelStyleAnimations(element, properties) {
+  const owners = styleAnimationOwners.get(element);
+  if (!owners) return 0;
+  const requested = properties == null
+    ? Array.from(owners.keys())
+    : Array.isArray(properties) ? properties : [properties];
+  const controls = new Set();
+  for (const property of requested) {
+    const control = owners.get(property);
+    if (control) controls.add(control);
+  }
+  for (const control of controls) control.cancel?.();
+  return controls.size;
+}
+
+/**
+ * Give a control ownership of one or more CSS properties on an element.
+ * Replacing opacity does not disturb transform, size, or any other property;
+ * replacing a multi-property control cancels it once even if several keys point
+ * at the same control. Ownership is released only if the finishing control is
+ * still the current owner, so an old completion cannot erase a newer animation.
+ */
+export function ownStyleAnimation(element, properties, control) {
+  if (!control || typeof control.cancel !== 'function' || !control.finished) {
+    throw new TypeError('ownStyleAnimation() requires an animation control with cancel() and finished.');
+  }
+  const list = [...new Set((Array.isArray(properties) ? properties : [properties]).filter(Boolean))];
+  if (list.length === 0) return control;
+  cancelStyleAnimations(element, list);
+  const owners = styleOwnerMap(element);
+  for (const property of list) owners.set(property, control);
+  const release = () => {
+    const current = styleAnimationOwners.get(element);
+    if (!current) return;
+    for (const property of list) {
+      if (current.get(property) === control) current.delete(property);
+    }
+    if (current.size === 0) styleAnimationOwners.delete(element);
+  };
+  void Promise.resolve(control.finished).then(release, release);
+  return control;
+}
+
+export function animateStyleOwned(element, property, from, to, spec, options = {}) {
+  return ownStyleAnimation(element, property, animateStyle(element, property, from, to, spec, options));
 }
 
 
